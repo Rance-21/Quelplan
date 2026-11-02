@@ -1,4 +1,5 @@
 use super::models::Command;
+use super::wal::{clear_wal, replay_wal};
 use crate::models::{Apps, Games, LinkExe, Settings, Tokens};
 use crate::services::game::*;
 use bincode;
@@ -64,14 +65,27 @@ pub struct DataBase {
     pub apps: Apps,
     pub tokens: Tokens,
     pub settings: Settings,
+    pub wal_replayed: usize,
+    pub wal_warning: Option<String>,
 }
 
 pub fn init_db(path: &Path) -> Result<DataBase, String> {
+    for temp_name in [
+        "games_temp.db",
+        "apps_temp.db",
+        "tokens_temp.db",
+        "settings_temp.db",
+    ] {
+        let temp_path = path.join(temp_name);
+        if temp_path.exists() {
+            let _ = std::fs::remove_file(temp_path);
+        }
+    }
+
     let game_path = path.join("games.db");
     let app_path = path.join("apps.db");
     let token_path = path.join("tokens.db");
     let setting_path = path.join("settings.db");
-    let wal_path = path.join("log.wal");
 
     let mut games: Games = if game_path.exists() {
         let file = File::open(&game_path).map_err(|e| format!("无法打开游戏信息存储文件 {}", e))?;
@@ -111,20 +125,15 @@ pub fn init_db(path: &Path) -> Result<DataBase, String> {
         Settings::new()
     };
 
-    if wal_path.exists() {
-        if cfg!(debug_assertions) {
-            println!("wal路径存在，开始读取数据");
-        }
+    let replay_result = replay_wal(path, |cmd| {
+        apply_cmd(&mut apps, &mut games, &mut tokens, &mut settings, cmd);
+    })?;
 
-        let file = File::open(&wal_path).map_err(|e| format!("无法打开wal文件 {}", e))?;
-        let mut reader = BufReader::new(file);
-
-        while let Ok(cmd) = bincode::deserialize_from::<_, Command>(&mut reader) {
-            apply_cmd(&mut apps, &mut games, &mut tokens, &mut settings, cmd);
-            if cfg!(debug_assertions) {
-                println!("已经读取一条wal");
-            }
-        }
+    if let Some(&max_game_id) = games.games.keys().max() {
+        games.next_id = games.next_id.max(max_game_id.saturating_add(1));
+    }
+    if let Some(&max_app_id) = apps.apps.keys().max() {
+        apps.next_id = apps.next_id.max(max_app_id.saturating_add(1));
     }
 
     Ok(DataBase {
@@ -132,6 +141,8 @@ pub fn init_db(path: &Path) -> Result<DataBase, String> {
         apps,
         tokens,
         settings,
+        wal_replayed: replay_result.replayed_count,
+        wal_warning: replay_result.corrupted_warning,
     })
 }
 
@@ -147,52 +158,65 @@ fn apply_cmd(
     match cmd {
         Command::AddGame { id, game } => {
             games.games.insert(id, game);
-            games.next_id += 1;
+            games.next_id = games.next_id.max(id.saturating_add(1));
             if cfg!(debug_assertions) {
                 println!("已经插入  {}", id);
             }
         }
         Command::DeleteGame { id } => {
             games.games.remove(&id);
+            if games.main_game_id == Some(id) {
+                games.main_game_id = None;
+            }
         }
         Command::UpdateName { id, name } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.name = Arc::from(name);
+            if let Some(game) = games.games.get_mut(&id) {
+                game.name = Arc::from(name);
+            }
         }
         Command::UpdatePlayTime { id, play_time } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.play_time += play_time;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.play_time = game.play_time.saturating_add(play_time);
+            }
         }
         Command::UpdateDailyPlayTime {
             id,
             play_date,
             play_time,
         } => {
-            let game = games.games.get_mut(&id).unwrap();
-            update_daily_play_time(game, play_date, play_time);
+            if let Some(game) = games.games.get_mut(&id) {
+                update_daily_play_time(game, play_date, play_time);
+            }
         }
         Command::UpdateFinish { id, finish } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.if_finished = finish;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.if_finished = finish;
+            }
         }
         Command::UpdateLike { id, like } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.liked = like;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.liked = like;
+            }
         }
         Command::UpdateExePath { id, path } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.path = Arc::from(path);
+            if let Some(game) = games.games.get_mut(&id) {
+                replace_exe_path(game, Arc::from(path));
+            }
         }
         Command::UpdateCover { id, cover } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.cover = Arc::from(cover);
+            if let Some(game) = games.games.get_mut(&id) {
+                game.cover = Arc::from(cover);
+            }
         }
         Command::UpdateLastPlay { id, last_play } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.last_played = last_play;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.last_played = last_play;
+            }
         }
         Command::UpdateMainGameId { id } => {
-            games.main_game_id = Some(id);
+            if games.games.contains_key(&id) {
+                games.main_game_id = Some(id);
+            }
         }
         Command::UpdateLinkExe {
             change_link_exe_params,
@@ -202,15 +226,19 @@ fn apply_cmd(
                 change_link_exe_params.second_id,
                 change_link_exe_params.third_id,
             ];
-            //待优化
-            let which_index = change_link_exe_params
+            let Some(which_index) = change_link_exe_params
                 .which_is_game
                 .checked_sub(1)
                 .and_then(|idx| usize::try_from(idx).ok())
-                .unwrap();
+                .filter(|&idx| idx < link_ids.len())
+            else {
+                return;
+            };
             let id = link_ids[which_index];
 
-            let game = games.games.get_mut(&id).unwrap();
+            let Some(game) = games.games.get_mut(&id) else {
+                return;
+            };
 
             let mut next_link_exe = std::array::from_fn(|_| LinkExe::empty());
 
@@ -219,10 +247,10 @@ fn apply_cmd(
                     next_link_exe[index] = LinkExe::new(game.path.clone(), game.steam_id);
                 } else if *link_id == 0 {
                     next_link_exe[index] = LinkExe::empty();
-                } else {
-                    //待优化
-                    let app = apps.apps.get(link_id).unwrap();
+                } else if let Some(app) = apps.apps.get(link_id) {
                     next_link_exe[index] = LinkExe::new(Arc::clone(&app.exe_path), app.steam_id);
+                } else {
+                    next_link_exe[index] = LinkExe::empty();
                 }
             }
 
@@ -230,6 +258,7 @@ fn apply_cmd(
         }
         Command::AddApp { id, app } => {
             apps.apps.insert(id, app);
+            apps.next_id = apps.next_id.max(id.saturating_add(1));
         }
         Command::DeleteApp { id } => {
             apps.apps.remove(&id);
@@ -241,23 +270,27 @@ fn apply_cmd(
         Command::UpdateHideonLaunch { yes } => settings.hide_on_launch = yes,
         Command::UpdateAvatarPath { avatar_path } => settings.avatar_path = avatar_path,
         Command::UpdateSteamId { id, steam_id } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.steam_id = steam_id;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.steam_id = steam_id;
+            }
         }
         Command::UpdateLaunchKey { launch_key } => settings.launch_key = launch_key,
         Command::UpdateBgmRefreshToken { token } => tokens.bgm_refresh = Some(token),
         Command::UpdateIgdbToken { token } => tokens.igdb = Some(token),
         Command::UpdateDeveloper { id, developer } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.developer = Arc::from(developer);
+            if let Some(game) = games.games.get_mut(&id) {
+                game.developer = Arc::from(developer);
+            }
         }
         Command::UpdateScore { id, score } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.score = score;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.score = score;
+            }
         }
         Command::UpdatePublishDate { id, publish_date } => {
-            let game = games.games.get_mut(&id).unwrap();
-            game.publish_date = publish_date;
+            if let Some(game) = games.games.get_mut(&id) {
+                game.publish_date = publish_date;
+            }
         }
         Command::SetPlayTime {
             id,
@@ -272,12 +305,17 @@ fn apply_cmd(
     }
 }
 
+fn write_snapshot_file<T: serde::Serialize>(temp_path: &Path, value: &T) -> Result<(), String> {
+    let temp_file = File::create(temp_path).map_err(|e| e.to_string())?;
+    let mut writer = BufWriter::new(temp_file);
+    bincode::serialize_into(&mut writer, value).map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())?;
+    let file = writer.into_inner().map_err(|e| e.error().to_string())?;
+    file.sync_all().map_err(|e| e.to_string())
+}
+
 #[inline]
 fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
-        std::fs::remove_file(to).map_err(|e| e.to_string())?;
-    }
-
     std::fs::rename(from, to).map_err(|e| e.to_string())
 }
 
@@ -292,32 +330,11 @@ pub fn save_full_snapshot(
     let apps_temp_path = path.join("apps_temp.db");
     let tokens_temp_path = path.join("tokens_temp.db");
     let settings_temp_path = path.join("settings_temp.db");
-    let wal_path = path.join("log.wal");
 
-    let temp_games = File::create(&games_temp_path).map_err(|e| e.to_string())?;
-    let temp_apps = File::create(&apps_temp_path).map_err(|e| e.to_string())?;
-    let temp_tokens = File::create(&tokens_temp_path).map_err(|e| e.to_string())?;
-    let temp_settings = File::create(&settings_temp_path).map_err(|e| e.to_string())?;
-
-    let mut games_writer = BufWriter::new(temp_games);
-    let mut apps_writer = BufWriter::new(temp_apps);
-    let mut tokens_writer = BufWriter::new(temp_tokens);
-    let mut settings_writer = BufWriter::new(temp_settings);
-
-    bincode::serialize_into(&mut games_writer, games).map_err(|e| e.to_string())?;
-    bincode::serialize_into(&mut apps_writer, apps).map_err(|e| e.to_string())?;
-    bincode::serialize_into(&mut tokens_writer, tokens).map_err(|e| e.to_string())?;
-    bincode::serialize_into(&mut settings_writer, settings).map_err(|e| e.to_string())?;
-
-    games_writer.flush().map_err(|e| e.to_string())?;
-    apps_writer.flush().map_err(|e| e.to_string())?;
-    tokens_writer.flush().map_err(|e| e.to_string())?;
-    settings_writer.flush().map_err(|e| e.to_string())?;
-
-    drop(games_writer);
-    drop(apps_writer);
-    drop(tokens_writer);
-    drop(settings_writer);
+    write_snapshot_file(&games_temp_path, games)?;
+    write_snapshot_file(&apps_temp_path, apps)?;
+    write_snapshot_file(&tokens_temp_path, tokens)?;
+    write_snapshot_file(&settings_temp_path, settings)?;
 
     let apps_path = path.join("apps.db");
     let games_path = path.join("games.db");
@@ -329,7 +346,163 @@ pub fn save_full_snapshot(
     replace_file(&tokens_temp_path, &tokens_path)?;
     replace_file(&settings_temp_path, &settings_path)?;
 
-    File::create(wal_path).map_err(|e| format!("清空 WAL 失败: {}", e))?;
+    clear_wal(path)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::models::CommandRef;
+    use crate::db::wal::WalWriter;
+    use crate::models::{App, DailyPlayTime, Game};
+    use std::fs::OpenOptions;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "quelplan-wal-test-{}-{}-{}",
+                tag,
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample_game(id: u32, path: &str) -> Game {
+        Game {
+            id,
+            name: Arc::from("Sample"),
+            path: Arc::from(path),
+            cover: Arc::from("cover.jpg"),
+            last_played: 0,
+            play_time: 0,
+            added_time: 0,
+            score: 8.5,
+            developer: Arc::from("Dev"),
+            publish_date: 20260101,
+            liked: false,
+            if_finished: false,
+            steam_id: None,
+            link_exe: [
+                LinkExe::new(Arc::from(path), None),
+                LinkExe::empty(),
+                LinkExe::empty(),
+            ],
+            daily_play_times: [DailyPlayTime {
+                play_date: 0,
+                play_time: 0,
+            }; 7],
+        }
+    }
+
+    #[test]
+    fn replay_updates_app_next_id_and_exe_path_links_and_ignores_orphans() {
+        let dir = TempDir::new("replay-bugs");
+        let game = sample_game(1, "C:/old/game.exe");
+        let app = App {
+            id: 1,
+            exe_path: Arc::from("C:/tool/helper.exe"),
+            name: Arc::from("helper"),
+            steam_id: None,
+        };
+
+        {
+            let mut wal = WalWriter::new(&dir.0).unwrap();
+            wal.append_command(CommandRef::AddGame { id: 1, game: &game })
+                .unwrap();
+            wal.append_command(CommandRef::AddApp { id: 1, app: &app })
+                .unwrap();
+            wal.append_command(CommandRef::UpdateExePath {
+                id: 1,
+                path: "C:/new/game.exe",
+            })
+            .unwrap();
+            // Orphan update for a non-existent game ID must not panic.
+            wal.append_command(CommandRef::UpdateName {
+                id: 999,
+                name: "ghost",
+            })
+            .unwrap();
+        }
+
+        let db = init_db(&dir.0).unwrap();
+        assert!(db.wal_warning.is_none());
+        assert_eq!(db.wal_replayed, 4);
+        assert_eq!(db.games.next_id, 2);
+        assert_eq!(db.apps.next_id, 2);
+        assert_eq!(db.games.games[&1].path.as_ref(), "C:/new/game.exe");
+        assert_eq!(
+            db.games.games[&1].link_exe[0].path.as_ref(),
+            "C:/new/game.exe"
+        );
+    }
+
+    #[test]
+    fn torn_half_frame_is_truncated_reported_and_allows_subsequent_writes() {
+        let dir = TempDir::new("torn-frame");
+        let game1 = sample_game(1, "C:/g1.exe");
+        let game2 = sample_game(2, "C:/g2.exe");
+
+        {
+            let mut wal = WalWriter::new(&dir.0).unwrap();
+            wal.append_command(CommandRef::AddGame {
+                id: 1,
+                game: &game1,
+            })
+            .unwrap();
+        }
+
+        let valid_len = std::fs::metadata(dir.0.join("log.wal")).unwrap().len();
+
+        // Simulate a crash mid-write of a second record (half frame at tail).
+        {
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(dir.0.join("log.wal"))
+                .unwrap();
+            file.write_all(&[50, 0, 0, 0, 0x12, 0x34, 0x56, 0x78, 1, 2, 3])
+                .unwrap();
+            file.sync_all().unwrap();
+        }
+
+        let db = init_db(&dir.0).unwrap();
+        assert!(db.wal_warning.is_some());
+        assert_eq!(db.wal_replayed, 1);
+        assert!(db.games.games.contains_key(&1));
+
+        // The corrupt tail must have been truncated back to `valid_len`.
+        let truncated_len = std::fs::metadata(dir.0.join("log.wal")).unwrap().len();
+        assert_eq!(truncated_len, valid_len);
+
+        // Appending a new command after recovery must succeed and replay cleanly.
+        {
+            let mut wal = WalWriter::new(&dir.0).unwrap();
+            wal.append_command(CommandRef::AddGame {
+                id: 2,
+                game: &game2,
+            })
+            .unwrap();
+        }
+
+        let db2 = init_db(&dir.0).unwrap();
+        assert!(db2.wal_warning.is_none());
+        assert_eq!(db2.wal_replayed, 2);
+        assert!(db2.games.games.contains_key(&1));
+        assert!(db2.games.games.contains_key(&2));
+        assert_eq!(db2.games.next_id, 3);
+    }
 }

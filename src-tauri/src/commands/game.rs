@@ -42,37 +42,43 @@ pub fn update_game_field(
     value: Value,
 ) -> Result<(), String> {
     let mut gamedata = state.game_data.lock().unwrap();
-    let game = gamedata.games.get_mut(&id).unwrap();
+    if field.as_str() == "main_game_id" {
+        if let Some(n) = value.as_u64() {
+            let main_id = n as u32;
+            update_main_game_id_wal(&state, main_id)?;
+            gamedata.main_game_id = Some(main_id);
+        }
+        return Ok(());
+    }
+
+    let game = gamedata
+        .games
+        .get_mut(&id)
+        .ok_or_else(|| "未找到对应游戏".to_string())?;
 
     match field.as_str() {
         "name" => {
             if let Some(s) = value.as_str() {
-                game.name = Arc::from(s);
                 update_name_wal(&state, id, s)?;
+                game.name = Arc::from(s);
             }
         }
         "liked" => {
             if let Some(b) = value.as_bool() {
-                game.liked = b;
                 update_like_wal(&state, id, b)?;
+                game.liked = b;
             }
         }
         "if_finished" => {
             if let Some(b) = value.as_bool() {
-                game.if_finished = b;
                 update_finish_wal(&state, id, b)?;
-            }
-        }
-        "main_game_id" => {
-            if let Some(n) = value.as_u64() {
-                gamedata.main_game_id = Some(n as u32);
-                update_main_game_id_wal(&state, n as u32)?;
+                game.if_finished = b;
             }
         }
         "last_played" => {
             if let Some(n) = value.as_u64() {
-                game.last_played = n;
                 update_last_play_wal(&state, id, n)?;
+                game.last_played = n;
             }
         }
         "exe_path" => {
@@ -82,8 +88,8 @@ pub fn update_game_field(
                     return Err("游戏本体路径不能为空".to_string());
                 }
 
-                replace_exe_path(game, Arc::from(s));
                 update_exe_path_wal(&state, id, next_exe_path)?;
+                replace_exe_path(game, Arc::from(s));
             }
         }
         "cover" => {
@@ -93,15 +99,15 @@ pub fn update_game_field(
                     return Err("Cover path cannot be empty".to_string());
                 }
 
-                game.cover = Arc::from(next_cover);
                 update_cover_wal(&state, id, next_cover)?;
+                game.cover = Arc::from(next_cover);
             }
         }
         "developer" => {
             if let Some(s) = value.as_str() {
                 let developer = s.trim();
-                game.developer = Arc::from(developer);
                 update_developer_wal(&state, id, developer)?;
+                game.developer = Arc::from(developer);
             }
         }
         "score" => {
@@ -110,14 +116,15 @@ pub fn update_game_field(
                     return Err("Score must be between 0 and 100".to_string());
                 }
 
-                game.score = n as f32;
-                update_score_wal(&state, id, game.score)?;
+                let score = n as f32;
+                update_score_wal(&state, id, score)?;
+                game.score = score;
             }
         }
         "publish_date" => {
             if let Some(n) = value.as_u64() {
-                game.publish_date = n;
                 update_publish_date_wal(&state, id, n)?;
+                game.publish_date = n;
             }
         }
         _ => return Err("未找到要更改的类型".to_string()),

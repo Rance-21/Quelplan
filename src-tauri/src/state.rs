@@ -1,4 +1,4 @@
-use crate::db::engine::init_db;
+use crate::db::engine::{init_db, save_full_snapshot};
 use crate::models::{Apps, Games, Settings, Tokens};
 use crate::services::launch_session::GameLaunches;
 use crate::services::play_time::PlayTimeSessions;
@@ -16,6 +16,7 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     pub game_launches: GameLaunches,
     pub play_time_sessions: PlayTimeSessions,
+    pub startup_wal_warning: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -29,6 +30,11 @@ impl AppState {
         let app_data = data_base.apps;
         let tokens = data_base.tokens;
         let settings = data_base.settings;
+        let wal_warning = data_base.wal_warning;
+
+        if data_base.wal_replayed > 0 || wal_warning.is_some() {
+            save_full_snapshot(&game_data, &app_data, &tokens, &settings, &data_dir)?;
+        }
 
         let mut download_path = app
             .path()
@@ -51,6 +57,7 @@ impl AppState {
             settings: Mutex::new(settings),
             game_launches: GameLaunches::default(),
             play_time_sessions: PlayTimeSessions::default(),
+            startup_wal_warning: Mutex::new(wal_warning),
         });
     }
 }

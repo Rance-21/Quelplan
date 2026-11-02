@@ -3,7 +3,7 @@ use crate::api::igdb::{get_igdb_game_cover, search_on_igdb};
 use crate::api::vndb::{get_vndb_game_cover, search_on_vndb};
 use crate::commands::add::{SOURCE_BGM, SOURCE_IGDB, SOURCE_VNDB};
 use crate::models::{App, DailyPlayTime, Game, LinkExe, SearchCache, SearchResult, SearchedGame};
-use crate::services::wal::add_game_wal;
+use crate::services::wal::{add_app_wal, add_game_wal};
 use crate::state::AppState;
 use crate::utils::time::{date_string_to_u64, get_current_timestamp};
 use std::ffi::OsStr;
@@ -327,6 +327,7 @@ pub fn add_steam_app(path: String, state: State<'_, AppState>, name: &str) -> Re
                             );
                         }
 
+                        add_app_wal(&state, id, &app)?;
                         app_data.apps.insert(id, app);
                         app_data.next_id += 1;
 
@@ -362,8 +363,10 @@ pub async fn add_game_to_db(
         LinkExe::empty(),
     ];
 
+    let mut game_data = state.game_data.lock().unwrap();
+    let id = game_data.next_id;
     let game = Game {
-        id: id,
+        id,
         name: search_res.name.clone(),
         path: Arc::from(path),
         cover: Arc::from(cover),
@@ -376,7 +379,7 @@ pub async fn add_game_to_db(
         liked: false,
         if_finished: false,
         steam_id: None,
-        link_exe: link_exe,
+        link_exe,
         daily_play_times: [DailyPlayTime {
             play_date: 0,
             play_time: 0,
@@ -384,7 +387,6 @@ pub async fn add_game_to_db(
     };
 
     add_game_wal(&state, id, &game)?;
-    let mut game_data = state.game_data.lock().unwrap();
     game_data.next_id += 1;
     game_data.games.insert(id, game);
     Ok(())

@@ -36,9 +36,9 @@ pub async fn delete(id: u32, state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 pub fn delete_app(id: u32, state: State<AppState>) -> Result<(), String> {
     let mut app_data = state.app_data.lock().unwrap();
+    delete_app_wal(&state, id)?;
     app_data.apps.remove(&id);
 
-    delete_app_wal(&state, id)?;
     return Ok(());
 }
 

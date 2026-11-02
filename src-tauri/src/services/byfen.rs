@@ -104,8 +104,9 @@ pub fn replace_state(
     game_state: &mut Games,
     tokens_state: &mut Tokens,
     settings_state: &mut Settings,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let new_db = init_db(&state.data_dir)?;
+    let wal_warning = new_db.wal_warning;
 
     *app_state = new_db.apps;
 
@@ -132,5 +133,5 @@ pub fn replace_state(
         settings_state.avatar_path = Some(avatar_path.to_string_lossy().to_string());
     }
 
-    Ok(())
+    Ok(wal_warning)
 }

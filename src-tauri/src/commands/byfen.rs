@@ -68,7 +68,7 @@ pub fn db_byfen(state: State<'_, AppState>, window: Window, path: String) -> Res
 }
 
 #[tauri::command]
-pub fn import_byfen(state: State<'_, AppState>, path: String) -> Result<(), String> {
+pub fn import_byfen(state: State<'_, AppState>, window: Window, path: String) -> Result<(), String> {
     let byfen_folder = Path::new(&path);
     if !byfen_folder.exists() {
         return Err("Byfen 文件夹不存在".to_string());
@@ -89,7 +89,10 @@ pub fn import_byfen(state: State<'_, AppState>, path: String) -> Result<(), Stri
     sessions.invalidate_all();
     replace_folder(&data_folder, &db_folder)?;
 
-    replace_state(&state, &mut apps, &mut games, &mut tokens, &mut settings)?;
+    let wal_warning = replace_state(&state, &mut apps, &mut games, &mut tokens, &mut settings)?;
+    if let Some(warning) = wal_warning {
+        let _ = window.emit("toast-error", warning);
+    }
 
     Ok(())
 }

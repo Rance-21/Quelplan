@@ -4,7 +4,8 @@ use crate::services::wal::*;
 use crate::state::AppState;
 use device_query::Keycode;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 pub enum WhichSetting {
@@ -14,7 +15,16 @@ pub enum WhichSetting {
 }
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+pub fn get_settings(app: AppHandle, state: State<'_, AppState>) -> Result<Settings, String> {
+    if let Ok(mut pending) = state.startup_wal_warning.lock() {
+        if let Some(warning) = pending.take() {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = app.emit("toast-error", warning);
+            });
+        }
+    }
+
     let settings = state
         .settings
         .lock()
