@@ -4,8 +4,8 @@
   "pub_date": "2026-07-21T10:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUQ2pSQzBiQ3JmRDdod1VxeEVadmpNZ0s2aGplVDNIZVVybGFmY3RncXFuSUhZSE4rcVViL2c4QjJDeERzMEVaaFlSNWNRdlBScGp6b2JBTU9TYUI4dVd4bFcyUU9vMGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkyMjUzOTUwCWZpbGU6cXVlbHBsYW5fMC4xLjdfeDY0X2VuLVVTLm1zaQorZUEwV3dyRHhzUldXQlpnTE91aFRyZjBZV1FDY01oR3IxMVU4Q0hrandYbE5xdmRwODN1eVBYdGd1VEEySzBxZEY0TkRqUmJrY0pIOG94d25oaXZEZz09Cg==",
-      "url": "https://github.com/Rance-21/Quelplan/releases/download/v0.1.7/quelplan_0.1.7_x64_en-US.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUQ2pSQzBiQ3JmRDY4SlpBdk45Q2VTUk9WTEN4dk00N1NFYWg2RnZLRUZNUGpQRnlzbHR2MnIvcWR6aXBVd1A3cVhoUnh5Z2hVc3h1cURpSzZiWlQzcCs1MlBEbFFIS1FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzMDY2OTk5CWZpbGU6cXVlbHBsYW5fMC4yLjBfeDY0X2VuLVVTLm1zaQpLTFdyWk85VzF4RWl0cXlicUlOOWxrMEUxTkxaREErcDR4UHZhOE10RUF2NDh0SlMyOCtGemsvRjIrMndEOHBzOUVkekFwazdTdDNtclk4N0FodXJCZz09Cg==",
+      "url": "https://github.com/Rance-21/Quelplan/releases/download/v0.2.0/quelplan_0.2.0_x64_en-US.msi"
     }
   }
 }

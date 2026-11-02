@@ -78,10 +78,18 @@ pub fn import_byfen(state: State<'_, AppState>, path: String) -> Result<(), Stri
 
     let cover_folder = byfen_folder.join("cover");
     let data_folder = byfen_folder.join("data");
+    // Follow the settlement lock order while replacing files and invalidating launches.
+    let _settlement = state.play_time_sessions.lock_settlement()?;
+    let mut apps = state.app_data.lock().map_err(|_| "无法锁定应用数据")?;
+    let mut sessions = state.play_time_sessions.lock()?;
+    let mut games = state.game_data.lock().map_err(|_| "无法锁定游戏数据")?;
+    let mut tokens = state.tokens.lock().map_err(|_| "无法锁定令牌")?;
+    let mut settings = state.settings.lock().map_err(|_| "无法锁定设置")?;
     replace_folder(&cover_folder, &db_folder)?;
+    sessions.invalidate_all();
     replace_folder(&data_folder, &db_folder)?;
 
-    replace_state(state)?;
+    replace_state(&state, &mut apps, &mut games, &mut tokens, &mut settings)?;
 
     Ok(())
 }

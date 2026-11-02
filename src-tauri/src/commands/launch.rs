@@ -1,25 +1,10 @@
 use crate::commands::game::update_game_field;
 use crate::services::launch::{launch_steam_app, spawn_game};
+use crate::services::play_time::report_error;
 use crate::state::AppState;
-use crate::utils::time::{
-    get_current_timestamp, record_play_time, record_steam_time, PlayTimeUpdate,
-};
+use crate::utils::time::{get_current_timestamp, record_play_time, record_steam_time};
 use device_query::{DeviceQuery, DeviceState, Keycode};
 use tauri::{AppHandle, Emitter, Manager};
-
-fn report_play_time(app: &AppHandle, result: Result<PlayTimeUpdate, String>) {
-    match result {
-        Ok(update) => {
-            let _ = app.emit("game-play-time-updated", update);
-        }
-        Err(error) => {
-            eprintln!("记录游戏时间失败: {}", error);
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.emit("toast-error", format!("记录游戏时间失败: {}", error));
-            }
-        }
-    }
-}
 
 #[tauri::command]
 pub async fn launch_game_chain(
@@ -30,6 +15,7 @@ pub async fn launch_game_chain(
     // Reserve before hiding the window or changing last_played so every entry
     // point, including concurrent IPC requests, shares the same protection.
     let launch = state.game_launches.acquire(game_id)?;
+    let session = state.play_time_sessions.reserve(game_id)?;
     let (links, path) = {
         let gamedata = state.game_data.lock().map_err(|_| "无法锁定游戏数据")?;
         let game = gamedata.games.get(&game_id).ok_or("找不到游戏")?;
@@ -82,6 +68,9 @@ pub async fn launch_game_chain(
         let mut is_first: bool = true;
 
         while current_index < 3 {
+            if !session.is_valid() {
+                break;
+            }
             // Stop a pending hotkey chain when its game exits or fails to start.
             if game_task.as_ref().is_some_and(|task| task.is_finished()) {
                 break;
@@ -111,16 +100,18 @@ pub async fn launch_game_chain(
                         None => match spawn_game(&next_exe.path).await {
                             Ok(mut game_process) => {
                                 let process_launch = launch.clone();
+                                let process_session = session.clone();
                                 game_task = Some(tokio::spawn(async move {
                                     let _launch = process_launch;
-                                    let background_state = app_handle_clone.state::<AppState>();
                                     let result = record_play_time(
                                         &mut game_process,
-                                        game_id,
-                                        background_state,
+                                        &app_handle_clone,
+                                        process_session,
                                     )
                                     .await;
-                                    report_play_time(&app_handle_clone, result);
+                                    if let Err(error) = result {
+                                        report_error(&app_handle_clone, &error);
+                                    }
                                 }));
                             }
                             Err(e) => {
@@ -135,13 +126,18 @@ pub async fn launch_game_chain(
                                 let exe_path = path.to_string();
 
                                 let process_launch = launch.clone();
+                                let process_session = session.clone();
                                 game_task = Some(tokio::spawn(async move {
                                     let _launch = process_launch;
-                                    let background_state = app_handle_clone.state::<AppState>();
-                                    let result =
-                                        record_steam_time(&background_state, &exe_path, game_id)
-                                            .await;
-                                    report_play_time(&app_handle_clone, result);
+                                    let result = record_steam_time(
+                                        &app_handle_clone,
+                                        &exe_path,
+                                        process_session,
+                                    )
+                                    .await;
+                                    if let Err(error) = result {
+                                        report_error(&app_handle_clone, &error);
+                                    }
                                 }));
                             }
                             Err(_) => {

@@ -1,9 +1,9 @@
 use crate::db::engine::init_db;
+use crate::models::{Apps, Games, Settings, Tokens};
 use crate::state::AppState;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
 
 pub fn create_migration_folders(selected_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let base_path = Path::new(&selected_dir);
@@ -98,13 +98,17 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> Result<(), Stri
     Ok(())
 }
 
-pub fn replace_state(state: State<'_, AppState>) -> Result<(), String> {
+pub fn replace_state(
+    state: &AppState,
+    app_state: &mut Apps,
+    game_state: &mut Games,
+    tokens_state: &mut Tokens,
+    settings_state: &mut Settings,
+) -> Result<(), String> {
     let new_db = init_db(&state.data_dir)?;
 
-    let mut app_state = state.app_data.lock().unwrap();
     *app_state = new_db.apps;
 
-    let mut game_state = state.game_data.lock().unwrap();
     *game_state = new_db.games;
 
     let cover_folder = state.download_path.join("cover");
@@ -114,10 +118,8 @@ pub fn replace_state(state: State<'_, AppState>) -> Result<(), String> {
         game.cover = Arc::from(cover_path.to_string_lossy().to_string());
     }
 
-    let mut tokens_state = state.tokens.lock().unwrap();
     *tokens_state = new_db.tokens;
 
-    let mut settings_state = state.settings.lock().unwrap();
     *settings_state = new_db.settings;
 
     if let Some(avatar_name) = settings_state

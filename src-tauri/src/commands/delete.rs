@@ -7,6 +7,8 @@ use tokio::fs;
 #[tauri::command]
 pub async fn delete(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     let path = {
+        let _settlement = state.play_time_sessions.lock_settlement()?;
+        let mut sessions = state.play_time_sessions.lock()?;
         let mut gamedata = state.game_data.lock().unwrap();
 
         let cover_path = gamedata.games.get(&id).ok_or("未找到游戏")?.cover.clone();
@@ -15,7 +17,9 @@ pub async fn delete(id: u32, state: State<'_, AppState>) -> Result<(), String> {
             println!("路径:{}", cover_path);
         }
 
+        delete_game_wal(&state, id)?;
         gamedata.games.remove(&id);
+        sessions.invalidate_game(id);
 
         cover_path
     };
@@ -26,7 +30,6 @@ pub async fn delete(id: u32, state: State<'_, AppState>) -> Result<(), String> {
     if !is_default_cover && path.contains(&state.download_path.to_str().unwrap_or("")) {
         delete_cover(&path).await;
     }
-    delete_game_wal(&state, id)?;
     return Ok(());
 }
 

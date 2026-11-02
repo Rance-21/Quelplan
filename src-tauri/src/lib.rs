@@ -10,6 +10,7 @@ mod window_shape;
 
 use crate::commands::close::save_full_snapshot_on_close;
 use crate::models::SearchCache;
+use crate::services::play_time::{report_error, start_checkpoint_worker};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -31,11 +32,9 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(
-        |app, _args, _cwd| {
-            show_main_window(app);
-        },
-    ));
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        show_main_window(app);
+    }));
 
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -67,6 +66,7 @@ pub fn run() {
             }
 
             app.manage(app_state);
+            start_checkpoint_worker(app.handle().clone());
 
             if let Some(window) = app.get_webview_window("main") {
                 window_shape::apply_webview(&window);
@@ -90,10 +90,13 @@ pub fn run() {
                     }
                 })
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "quit" => {
-                        save_full_snapshot_on_close(app.state()).unwrap();
-                        app.exit(0);
-                    }
+                    "quit" => match save_full_snapshot_on_close(app.state(), app.clone()) {
+                        Ok(()) => app.exit(0),
+                        Err(error) => {
+                            show_main_window(app);
+                            report_error(app, &error);
+                        }
+                    },
                     "show" => {
                         show_main_window(app);
                     }
@@ -106,6 +109,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let app = window.app_handle();
+                    if let Err(error) = save_full_snapshot_on_close(app.state(), app.clone()) {
+                        api.prevent_close();
+                        report_error(app, &error);
+                    }
+                }
+            }
             if window.label() == "main"
                 && matches!(
                     event,
@@ -142,6 +154,15 @@ pub fn run() {
             commands::bgm_oauth2::start_bgm_oauth,
             commands::add::add_games_to_db,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if let Err(error) = save_full_snapshot_on_close(app.state(), app.clone()) {
+                    api.prevent_exit();
+                    show_main_window(app);
+                    report_error(app, &error);
+                }
+            }
+        });
 }

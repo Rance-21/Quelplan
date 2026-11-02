@@ -1,5 +1,5 @@
 use crate::commands::game::ChangeLinkExeParams;
-use crate::models::{App, Game};
+use crate::models::{App, DailyPlayTime, Game};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -100,6 +100,12 @@ pub enum Command {
         id: u32,
         publish_date: u64,
     },
+    // Append only: bincode encodes enum variants by their position.
+    SetPlayTime {
+        id: u32,
+        play_time: u64,
+        daily_play_times: [DailyPlayTime; 7],
+    },
 }
 
 #[derive(Serialize)]
@@ -115,10 +121,12 @@ pub enum CommandRef<'a> {
         id: u32,
         name: &'a str,
     },
+    #[allow(dead_code)] // Legacy serialization compatibility.
     UpdatePlayTime {
         id: u32,
         play_time: u64,
     },
+    #[allow(dead_code)] // Legacy serialization compatibility.
     UpdateDailyPlayTime {
         id: u32,
         play_date: u64,
@@ -200,5 +208,10 @@ pub enum CommandRef<'a> {
     UpdatePublishDate {
         id: u32,
         publish_date: u64,
+    },
+    SetPlayTime {
+        id: u32,
+        play_time: u64,
+        daily_play_times: [DailyPlayTime; 7],
     },
 }

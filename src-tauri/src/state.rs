@@ -1,11 +1,11 @@
 use crate::db::engine::init_db;
 use crate::models::{Apps, Games, Settings, Tokens};
 use crate::services::launch_session::GameLaunches;
+use crate::services::play_time::PlayTimeSessions;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
-use tokio::sync::Mutex as AsyncMutex;
 
 pub struct AppState {
     pub game_data: Mutex<Games>,
@@ -14,8 +14,8 @@ pub struct AppState {
     pub download_path: PathBuf,
     pub tokens: Mutex<Tokens>,
     pub settings: Mutex<Settings>,
-    pub steam_import_mutex: AsyncMutex<()>,
     pub game_launches: GameLaunches,
+    pub play_time_sessions: PlayTimeSessions,
 }
 
 impl AppState {
@@ -49,8 +49,8 @@ impl AppState {
             download_path,
             tokens: Mutex::new(tokens),
             settings: Mutex::new(settings),
-            steam_import_mutex: AsyncMutex::new(()),
             game_launches: GameLaunches::default(),
+            play_time_sessions: PlayTimeSessions::default(),
         });
     }
 }

@@ -77,37 +77,6 @@ pub fn update_last_play_wal(
 }
 
 #[inline]
-pub fn update_play_time_wal(
-    state: &State<'_, AppState>,
-    id: u32,
-    play_time: u64,
-) -> Result<(), String> {
-    let path = &state.data_dir;
-    let mut wal_writer = WalWriter::new(&path)?;
-
-    let cmd = CommandRef::UpdatePlayTime { id, play_time };
-    wal_writer.append_command(cmd)
-}
-
-#[inline]
-pub fn update_daily_play_time_wal(
-    state: &State<'_, AppState>,
-    id: u32,
-    play_date: u64,
-    play_time: u64,
-) -> Result<(), String> {
-    let path = &state.data_dir;
-    let mut wal_writer = WalWriter::new(path)?;
-
-    let cmd = CommandRef::UpdateDailyPlayTime {
-        id,
-        play_date,
-        play_time,
-    };
-    wal_writer.append_command(cmd)
-}
-
-#[inline]
 pub fn update_exe_path_wal(state: &State<'_, AppState>, id: u32, path: &str) -> Result<(), String> {
     let data_dir = &state.data_dir;
     let mut wal_writer = WalWriter::new(data_dir)?;

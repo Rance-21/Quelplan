@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 pub enum GameProcess {
@@ -24,13 +26,33 @@ impl GameProcess {
 }
 
 fn elevated_launch_command(exe_path: &str, parent: &Path) -> String {
-    // -Wait keeps the helper alive until the elevated game exits.
-    // Escape PowerShell single-quoted literals for paths containing apostrophes.
+    // Acknowledge only after UAC succeeds, then keep the helper alive until exit.
     format!(
-        "Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs -Wait -ErrorAction Stop",
+        "$p = Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs -PassThru -ErrorAction Stop; Write-Output ('QUELPLAN_STARTED:' + $p.Id); $p.WaitForExit()",
         exe_path.replace('\'', "''"),
         parent.to_string_lossy().replace('\'', "''")
     )
+}
+
+async fn spawn_elevated_helper(command: &str) -> Result<GameProcess, String> {
+    let mut child = Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", command])
+        .creation_flags(0x08000000)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("UAC 提权启动失败: {e}"))?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("无法读取启动反馈")?).lines();
+    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+        if line
+            .strip_prefix("QUELPLAN_STARTED:")
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .is_some()
+        {
+            return Ok(GameProcess::Elevated(child));
+        }
+    }
+    let _ = child.wait().await;
+    Err("管理员权限游戏启动失败或已取消授权".to_string())
 }
 
 pub async fn spawn_game(exe_path: &str) -> Result<GameProcess, String> {
@@ -43,14 +65,7 @@ pub async fn spawn_game(exe_path: &str) -> Result<GameProcess, String> {
             if e.raw_os_error() == Some(740) {
                 let ps_cmd = elevated_launch_command(exe_path, parent);
 
-                match Command::new("powershell")
-                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
-                    .creation_flags(0x08000000)
-                    .spawn()
-                {
-                    Ok(child) => Ok(GameProcess::Elevated(child)),
-                    Err(err) => Err(format!("UAC 提权启动失败: {}", err)),
-                }
+                spawn_elevated_helper(&ps_cmd).await
             } else {
                 Err(format!("普通启动失败: {}", e))
             }
@@ -143,12 +158,11 @@ mod tests {
             .build()
             .unwrap()
             .block_on(async {
-                let child = Command::new("powershell")
-                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &command])
-                    .creation_flags(0x08000000)
-                    .spawn()
-                    .unwrap();
-                let mut process = GameProcess::Elevated(child);
+                let mut process =
+                    tokio::time::timeout(Duration::from_secs(10), spawn_elevated_helper(&command))
+                        .await
+                        .expect("helper should acknowledge start")
+                        .expect("launch should succeed");
                 tokio::time::timeout(Duration::from_secs(30), process.wait_exit())
                     .await
                     .expect("helper should finish")
@@ -181,5 +195,19 @@ mod tests {
                     assert_eq!(process.wait_exit().await.is_err(), elevated);
                 }
             });
+    }
+
+    #[test]
+    fn helper_requires_a_valid_start_acknowledgement() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            for command in ["exit 1", "Write-Output 'QUELPLAN_STARTED:invalid'; exit 0"] {
+                let result = tokio::time::timeout(Duration::from_secs(10), spawn_elevated_helper(command)).await.unwrap();
+                assert!(result.is_err());
+            }
+            let before = std::time::Instant::now();
+            let mut process = spawn_elevated_helper("Start-Sleep -Milliseconds 200; Write-Output 'QUELPLAN_STARTED:123'; Start-Sleep -Milliseconds 500").await.unwrap();
+            assert!(before.elapsed() >= Duration::from_millis(200));
+            process.wait_exit().await.unwrap();
+        });
     }
 }

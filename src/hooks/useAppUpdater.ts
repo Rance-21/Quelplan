@@ -116,6 +116,7 @@ export function useAppUpdater() {
 
     operationRunningRef.current = true;
     try {
+      await closeWindow();
       await relaunchApp();
     } catch (error) {
       showUpdaterError("update.toast.restartFailed", error);

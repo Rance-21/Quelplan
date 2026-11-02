@@ -259,6 +259,16 @@ fn apply_cmd(
             let game = games.games.get_mut(&id).unwrap();
             game.publish_date = publish_date;
         }
+        Command::SetPlayTime {
+            id,
+            play_time,
+            daily_play_times,
+        } => {
+            if let Some(game) = games.games.get_mut(&id) {
+                game.play_time = play_time;
+                game.daily_play_times = daily_play_times;
+            }
+        }
     }
 }
 

@@ -48,7 +48,6 @@ struct AppIdWrapper {
 }
 
 pub async fn get_steam_games(state: State<'_, AppState>, window: Window) -> Result<(), String> {
-    let _steam_import_guard = state.steam_import_mutex.lock().await;
     let steam_path = get_steam_path().ok_or("无法获取steam安装路径".to_string())?;
     let steam_apps_paths = get_library_folders(&steam_path).ok_or("未获取steam安装游戏的信息")?;
     let mut steam_game_index = load_steam_game_index(&state.data_dir)?;
