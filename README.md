@@ -61,11 +61,19 @@ pnpm tauri build
 sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel libX11-devel rpm-build
 test -f src-tauri/.env || cp src-tauri/.env.example src-tauri/.env
 pnpm install --frozen-lockfile
-pnpm tauri build --bundles rpm
+pnpm tauri build --bundles rpm --no-sign
 sudo dnf install ./src-tauri/target/release/bundle/rpm/*.rpm
 ```
 
-本地游戏可选择有执行权限的 Linux 程序或脚本。Proton 游戏请用 Steam 导入。多程序关联启动的全局快捷键需要 X11 会话，Wayland 下可直接启动单个游戏。更新时用 DNF 安装新版 RPM。
+本地游戏可选择有执行权限的 Linux 程序或脚本。Proton 游戏请用 Steam 导入。多程序关联启动的全局快捷键需要 X11 会话，Wayland 下可直接启动单个游戏。上面的 `--no-sign` 用于本机试装。
+
+### 手动发布 Windows MSI 和 Linux RPM（x86_64）
+
+1. 将 `package.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 中的应用版本改成同一个新版本。运行 `cargo check --manifest-path src-tauri/Cargo.toml` 更新 `src-tauri/Cargo.lock`，一起提交。Git 标签用 `v<版本>`。
+2. 两个平台均设置 `TAURI_SIGNING_PRIVATE_KEY` 为与应用内公钥配对的私钥文件路径。如私钥有密码，同时设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。Windows 运行 `pnpm tauri build --bundles msi`，Linux 运行 `pnpm tauri build --bundles rpm`，各自生成安装包和对应的 `.sig`。
+3. 把同一版本的 MSI、RPM 和两个 `.sig` 放进同一文件夹，在仓库根目录运行 `pnpm release:manifest <文件夹>`。把安装包和该文件夹中新生成的 `latest.json` 上传到同一条 GitHub Release，标记为 Latest。清单已包含两个签名，下载地址按标签和安装包原名生成。
+
+正式版启动时自动检查更新，也可从设置中手动检查。用户确认后下载安装，系统级 RPM 升级时可能要求管理员授权。早期禁用更新的 Linux 构建需要先手动安装一次启用更新的 RPM。
 
 ## TODO
 

@@ -1,11 +1,10 @@
 {
   "bundle": {
     "targets": ["rpm"],
-    "createUpdaterArtifacts": false,
     "category": "Game",
     "linux": {
       "rpm": {
-        "depends": ["xdg-utils", "libX11", "openssl-libs"]
+        "depends": ["xdg-utils", "libX11", "openssl-libs", "/usr/bin/rpm", "/usr/bin/pkexec"]
       }
     }
   }

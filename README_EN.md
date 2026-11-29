@@ -61,11 +61,19 @@ Install Rust stable, Node.js LTS and pnpm 10, then run these commands from the r
 sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel libX11-devel rpm-build
 test -f src-tauri/.env || cp src-tauri/.env.example src-tauri/.env
 pnpm install --frozen-lockfile
-pnpm tauri build --bundles rpm
+pnpm tauri build --bundles rpm --no-sign
 sudo dnf install ./src-tauri/target/release/bundle/rpm/*.rpm
 ```
 
-Select an executable Linux binary or script for a local game. Use Steam import for Proton titles. Global hotkeys for linked programs require an X11 session. Single-game launches also work on Wayland. Install newer RPMs with DNF to update.
+Select an executable Linux binary or script for a local game. Use Steam import for Proton titles. Global hotkeys for linked programs require an X11 session. Single-game launches also work on Wayland. The `--no-sign` option above is for local test builds.
+
+### Manual Windows MSI and Linux RPM releases (x86_64)
+
+1. Set the same new app version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`. Run `cargo check --manifest-path src-tauri/Cargo.toml` and commit the updated `src-tauri/Cargo.lock` alongside them. Use the Git tag `v<version>`.
+2. On each platform, set `TAURI_SIGNING_PRIVATE_KEY` to the path of the private key matching the app’s configured public key. Set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key is password-protected. Run `pnpm tauri build --bundles msi` on Windows and `pnpm tauri build --bundles rpm` on Linux to produce each installer and its `.sig` file.
+3. Place both installers and their signatures in one directory. From the repository root, run `pnpm release:manifest <directory>`. Upload the MSI, the RPM, and the newly generated `latest.json` from that directory to the same GitHub Release and mark it as Latest. The manifest contains both signatures and uses the tag and original installer filenames for the download URLs.
+
+Release builds check for updates on startup and from Settings. Users confirm before downloading and installing. A system-wide RPM upgrade may prompt for administrator authorization. Earlier Linux builds with update checks disabled require a one-time manual upgrade.
 
 ## TODO
 

@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
-import { isLinux } from "../lib/platform";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { exportByfen, importByfen } from "../api/Byfen";
 import {
@@ -424,7 +423,7 @@ export function useSettingsRows({
     {
       id: "about",
       title: t("settings.group.about"),
-      rows: isLinux ? aboutRows.filter(row => row.id !== "app-update") : aboutRows,
+      rows: aboutRows,
     },
   ];
 }
