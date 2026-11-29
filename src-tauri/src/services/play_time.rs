@@ -198,8 +198,7 @@ pub fn persist_update(directory: &Path, update: &PlayTimeUpdate) -> Result<(), S
         id: update.id,
         play_time: update.play_time,
         daily_play_times: update.daily_play_times,
-    })?;
-    wal.file.sync_data().map_err(|e| e.to_string())
+    })
 }
 
 pub fn report_error(app: &AppHandle, error: &str) {
@@ -458,6 +457,7 @@ mod tests {
                 play_time: 10,
             })
             .unwrap();
+            wal.flush().unwrap();
         }
         let legacy = init_db(&directory.0).unwrap();
         assert_eq!(legacy.games.games[&1].play_time, 10);
@@ -476,6 +476,7 @@ mod tests {
         assert!(result.error.is_none());
         let update = &result.updates[0];
         persist_update(&directory.0, update).unwrap();
+        WalWriter::new(&directory.0).unwrap().flush().unwrap();
         let recovered = init_db(&directory.0).unwrap();
         assert_eq!(recovered.games.games[&1].play_time, 40);
         assert_eq!(recovered.games.games[&1].daily_play_times[0].play_time, 40);

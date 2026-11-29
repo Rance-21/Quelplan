@@ -1,5 +1,5 @@
 use super::models::Command;
-use super::wal::{clear_wal, replay_wal};
+use super::wal::{replay_wal, WalWriter};
 use crate::models::{Apps, Games, LinkExe, Settings, Tokens};
 use crate::services::game::*;
 use bincode;
@@ -306,17 +306,20 @@ fn apply_cmd(
 }
 
 fn write_snapshot_file<T: serde::Serialize>(temp_path: &Path, value: &T) -> Result<(), String> {
-    let temp_file = File::create(temp_path).map_err(|e| e.to_string())?;
+    let temp_file = File::create(temp_path)
+        .map_err(|e| format!("创建快照 {} 失败: {e}", temp_path.display()))?;
     let mut writer = BufWriter::new(temp_file);
     bincode::serialize_into(&mut writer, value).map_err(|e| e.to_string())?;
     writer.flush().map_err(|e| e.to_string())?;
     let file = writer.into_inner().map_err(|e| e.error().to_string())?;
-    file.sync_all().map_err(|e| e.to_string())
+    file.sync_all()
+        .map_err(|e| format!("同步快照 {} 失败: {e}", temp_path.display()))
 }
 
 #[inline]
 fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
-    std::fs::rename(from, to).map_err(|e| e.to_string())
+    std::fs::rename(from, to)
+        .map_err(|e| format!("替换快照 {} -> {} 失败: {e}", from.display(), to.display()))
 }
 
 pub fn save_full_snapshot(
@@ -326,6 +329,10 @@ pub fn save_full_snapshot(
     settings: &Settings,
     path: &Path,
 ) -> Result<(), String> {
+    // Keep the WAL locked until the snapshot is durable and its log is cleared.
+    // If snapshot writing fails, the flushed WAL remains available for recovery.
+    let mut wal = WalWriter::new(path)?;
+    wal.flush()?;
     let games_temp_path = path.join("games_temp.db");
     let apps_temp_path = path.join("apps_temp.db");
     let tokens_temp_path = path.join("tokens_temp.db");
@@ -346,7 +353,7 @@ pub fn save_full_snapshot(
     replace_file(&tokens_temp_path, &tokens_path)?;
     replace_file(&settings_temp_path, &settings_path)?;
 
-    clear_wal(path)?;
+    wal.clear()?;
 
     Ok(())
 }
@@ -437,6 +444,7 @@ mod tests {
                 name: "ghost",
             })
             .unwrap();
+            wal.flush().unwrap();
         }
 
         let db = init_db(&dir.0).unwrap();
@@ -464,6 +472,7 @@ mod tests {
                 game: &game1,
             })
             .unwrap();
+            wal.flush().unwrap();
         }
 
         let valid_len = std::fs::metadata(dir.0.join("log.wal")).unwrap().len();
@@ -496,6 +505,7 @@ mod tests {
                 game: &game2,
             })
             .unwrap();
+            wal.flush().unwrap();
         }
 
         let db2 = init_db(&dir.0).unwrap();
@@ -504,5 +514,54 @@ mod tests {
         assert!(db2.games.games.contains_key(&1));
         assert!(db2.games.games.contains_key(&2));
         assert_eq!(db2.games.next_id, 3);
+    }
+
+    #[test]
+    fn failed_snapshot_keeps_buffered_commands_recoverable_and_retry_clears_them() {
+        let dir = TempDir::new("buffered-snapshot");
+        let game = sample_game(1, "C:/g1.exe");
+        let mut games = Games::new();
+        games.games.insert(1, game.clone());
+        {
+            let mut wal = WalWriter::new(&dir.0).unwrap();
+            wal.append_command(CommandRef::AddGame { id: 1, game: &game })
+                .unwrap();
+        }
+        assert_eq!(std::fs::metadata(dir.0.join("log.wal")).unwrap().len(), 0);
+        // Fail after the WAL has been drained but before any snapshot replacement.
+        std::fs::create_dir(dir.0.join("apps_temp.db")).unwrap();
+        assert!(save_full_snapshot(
+            &games,
+            &Apps::new(),
+            &Tokens::new(),
+            &Settings::new(),
+            &dir.0
+        )
+        .is_err());
+        let recovered = init_db(&dir.0).unwrap();
+        assert_eq!(recovered.wal_replayed, 1);
+        assert_eq!(recovered.games.games[&1].name.as_ref(), "Sample");
+        std::fs::remove_dir(dir.0.join("apps_temp.db")).unwrap();
+        save_full_snapshot(
+            &games,
+            &Apps::new(),
+            &Tokens::new(),
+            &Settings::new(),
+            &dir.0,
+        )
+        .unwrap();
+        assert_eq!(std::fs::metadata(dir.0.join("log.wal")).unwrap().len(), 0);
+        {
+            let mut wal = WalWriter::new(&dir.0).unwrap();
+            wal.append_command(CommandRef::UpdateName {
+                id: 1,
+                name: "After snapshot",
+            })
+            .unwrap();
+            wal.flush().unwrap();
+        }
+        let recovered = init_db(&dir.0).unwrap();
+        assert_eq!(recovered.wal_replayed, 1);
+        assert_eq!(recovered.games.games[&1].name.as_ref(), "After snapshot");
     }
 }

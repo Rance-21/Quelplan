@@ -198,6 +198,7 @@ mod tests {
             })
             .unwrap();
         }
+        wal.flush().unwrap();
         drop(wal);
         let restored = init_db(&directory).unwrap();
         let restored_game = restored.games.games.get(&game.id).unwrap();

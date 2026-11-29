@@ -1,4 +1,5 @@
 use crate::db::engine::save_full_snapshot;
+use crate::db::wal::discard_wal_buffer;
 use crate::services::byfen::{copy_cover, create_migration_folders, replace_folder, replace_state};
 use crate::state::AppState;
 use std::path::Path;
@@ -68,7 +69,11 @@ pub fn db_byfen(state: State<'_, AppState>, window: Window, path: String) -> Res
 }
 
 #[tauri::command]
-pub fn import_byfen(state: State<'_, AppState>, window: Window, path: String) -> Result<(), String> {
+pub fn import_byfen(
+    state: State<'_, AppState>,
+    window: Window,
+    path: String,
+) -> Result<(), String> {
     let byfen_folder = Path::new(&path);
     if !byfen_folder.exists() {
         return Err("Byfen 文件夹不存在".to_string());
@@ -88,6 +93,7 @@ pub fn import_byfen(state: State<'_, AppState>, window: Window, path: String) ->
     replace_folder(&cover_folder, &db_folder)?;
     sessions.invalidate_all();
     replace_folder(&data_folder, &db_folder)?;
+    discard_wal_buffer(&state.data_dir)?;
 
     let wal_warning = replace_state(&state, &mut apps, &mut games, &mut tokens, &mut settings)?;
     if let Some(warning) = wal_warning {
