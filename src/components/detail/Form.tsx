@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { App as LinkedApp } from "../../api/App";
-import { imageFileExtensions } from "../../api/Dialog";
+import { gameFileExtensions, imageFileExtensions } from "../../api/Dialog";
 import type { Game, LinkExe } from "../../api/detailgame";
 import type { DetailFieldChangeHandler } from "../../api/UpdateGameField";
 import { useI18n } from "../../lib/i18n";
@@ -11,8 +11,6 @@ import {
 import { EditablePathField } from "./EditablePathField";
 import { LinkExeField, type SelectableLinkItem } from "./LinkExeField";
 import { PlayTimeChart } from "./PlayTimeChart";
-
-const executableFileExtensions = ["exe"];
 
 interface DetailFormProps {
   initialData: Game;
@@ -127,7 +125,7 @@ export function DetailForm({
           label={t("detail.exePath.label")}
           selectLabel={t("detail.exePath.select")}
           filterName={t("detail.exePath.fileFilter")}
-          extensions={executableFileExtensions}
+          extensions={gameFileExtensions}
           emptyMessage={t("detail.exePath.empty")}
           savedMessage={t("detail.exePath.saved")}
           onSaved={onGameExePathChange}

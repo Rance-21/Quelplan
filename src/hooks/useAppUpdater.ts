@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isLinux } from "../lib/platform";
 import {
   checkForAppUpdate,
   closeAppUpdate,
@@ -213,7 +214,7 @@ export function useAppUpdater() {
   }, [releaseUpdate]);
 
   useEffect(() => {
-    if (!import.meta.env.DEV) void checkForUpdates(false);
+    if (!isLinux && !import.meta.env.DEV) void checkForUpdates(false);
 
     return () => {
       // Ignore stale responses after unmount, including StrictMode cleanup.

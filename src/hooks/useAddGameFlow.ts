@@ -11,7 +11,7 @@ import {
   type SearchResult,
 } from "../api/Add";
 import { addApp } from "../api/App";
-import { selectDirectory, selectSingleFile } from "../api/Dialog";
+import { appFileExtensions, gameFileExtensions, selectDirectory, selectSingleFile } from "../api/Dialog";
 import type { FolderGame } from "../api/foldergames";
 import {
   createAddSearchItem,
@@ -91,7 +91,7 @@ export function useAddGameFlow({
         ? await selectDirectory()
         : await selectSingleFile({
             filterName: t(method === "app" ? "add.fileFilter.app" : "add.fileFilter.game"),
-            extensions: method === "app" ? ["exe", "cmd", "bat"] : ["exe"],
+            extensions: method === "app" ? appFileExtensions : gameFileExtensions,
           });
       if (!nextPath) return;
       setPaths((current) => ({ ...current, [method]: nextPath }));

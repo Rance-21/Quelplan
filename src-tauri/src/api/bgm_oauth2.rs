@@ -18,9 +18,17 @@ pub struct BgmTokenResponse {
     pub refresh_token: String,
 }
 
+fn client_credentials() -> Result<(&'static str, &'static str), String> {
+    let id = dotenv!("BGM_CLIENT_ID");
+    let secret = dotenv!("BGM_CLIENT_SECRET");
+    if id.is_empty() || secret.is_empty() {
+        return Err("当前构建未配置 Bangumi OAuth".into());
+    }
+    Ok((id, secret))
+}
+
 pub async fn bgm_oauth(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let client_id = dotenv!("BGM_CLIENT_ID");
-    let client_secret = dotenv!("BGM_CLIENT_SECRET");
+    let (client_id, client_secret) = client_credentials()?;
 
     if cfg!(debug_assertions) {
         println!("BGM OAuth2 授权流程开始...");
@@ -121,8 +129,7 @@ pub async fn refresh_bgm_token(
     saved_refresh_token: String,
     state: &State<'_, AppState>,
 ) -> Result<BgmTokenResponse, String> {
-    let client_id = dotenv!("BGM_CLIENT_ID");
-    let client_secret = dotenv!("BGM_CLIENT_SECRET");
+    let (client_id, client_secret) = client_credentials()?;
 
     let mut params = HashMap::new();
 

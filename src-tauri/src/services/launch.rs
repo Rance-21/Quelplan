@@ -1,30 +1,32 @@
 use std::path::Path;
-use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 pub enum GameProcess {
     Normal(tokio::process::Child),
+    #[cfg(windows)]
     Elevated(tokio::process::Child),
 }
 
 impl GameProcess {
     pub async fn wait_exit(&mut self) -> Result<(), String> {
-        let elevated = matches!(self, GameProcess::Elevated(_));
         let child = match self {
-            GameProcess::Normal(child) | GameProcess::Elevated(child) => child,
+            GameProcess::Normal(child) => child,
+            #[cfg(windows)]
+            GameProcess::Elevated(child) => child,
         };
-        let status = child
+        let _status = child
             .wait()
             .await
             .map_err(|e| format!("等待游戏退出失败: {}", e))?;
-        if elevated && !status.success() {
+        #[cfg(windows)]
+        if matches!(self, GameProcess::Elevated(_)) && !_status.success() {
             return Err("管理员权限游戏启动失败或已取消授权".to_string());
         }
         Ok(())
     }
 }
 
+#[cfg(windows)]
 fn elevated_launch_command(exe_path: &str, parent: &Path) -> String {
     // Acknowledge only after UAC succeeds, then keep the helper alive until exit.
     format!(
@@ -34,7 +36,10 @@ fn elevated_launch_command(exe_path: &str, parent: &Path) -> String {
     )
 }
 
+#[cfg(windows)]
 async fn spawn_elevated_helper(command: &str) -> Result<GameProcess, String> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", command])
         .creation_flags(0x08000000)
@@ -61,34 +66,17 @@ pub async fn spawn_game(exe_path: &str) -> Result<GameProcess, String> {
 
     match Command::new(path).current_dir(parent).spawn() {
         Ok(child) => Ok(GameProcess::Normal(child)),
-        Err(e) => {
-            if e.raw_os_error() == Some(740) {
-                let ps_cmd = elevated_launch_command(exe_path, parent);
-
-                spawn_elevated_helper(&ps_cmd).await
-            } else {
-                Err(format!("普通启动失败: {}", e))
-            }
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(740) => {
+            spawn_elevated_helper(&elevated_launch_command(exe_path, parent)).await
         }
+        Err(e) => Err(format!("启动 {exe_path} 失败: {e}")),
     }
 }
 
 pub fn launch_steam_app(steam_id: u32) -> Result<(), String> {
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let launch_uri = format!("steam://rungameid/{}", steam_id);
-
-    if cfg!(debug_assertions) {
-        println!("准备拉起 Steam 游戏: {}", launch_uri);
-    }
-
-    match Command::new("cmd")
-        .args(["/C", "start", "", &launch_uri])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-    {
-        Ok(_) => Ok(()),
-        Err(e) => Err(format!("无法唤醒 Steam 游戏, 错误: {}", e)),
-    }
+    opener::open(format!("steam://rungameid/{steam_id}"))
+        .map_err(|e| format!("无法唤醒 Steam 游戏: {e}"))
 }
 
 #[cfg(all(test, windows))]

@@ -1,5 +1,9 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { showApiError } from "./ToastError";
+import { isLinux } from "../lib/platform";
+
+export const gameFileExtensions = isLinux ? [] : ["exe"];
+export const appFileExtensions = isLinux ? [] : ["exe", "cmd", "bat"];
 
 export const imageFileExtensions = [
   "jpg",
@@ -27,7 +31,7 @@ export async function selectSingleFile({
     const selectedPath = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: filterName, extensions }],
+      filters: extensions.length ? [{ name: filterName, extensions }] : undefined,
     });
 
     return typeof selectedPath === "string" ? selectedPath : null;

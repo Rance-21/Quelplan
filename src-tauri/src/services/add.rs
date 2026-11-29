@@ -21,7 +21,8 @@ pub async fn add_game(
     path: &str,
     source_mask: u8,
 ) -> Result<SearchResult, String> {
-    let path = path.replace("\\", "/");
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
     let game_temp_name = name.unwrap_or(get_game_temp_name(&path));
     let searched_games = get_searched_games(&state, &game_temp_name, source_mask).await?;
 
@@ -161,35 +162,20 @@ pub fn dfs_add_games(dir: &Path, sender: &Sender<String>) {
 
     let entries_vec: Vec<_> = entries.flatten().collect();
 
-    // 第一遍扫描：只找当前目录下的 exe
-    for entry in &entries_vec {
-        let next_dir = entry.path();
-
-        if next_dir.is_file() {
-            if let Some(ext) = next_dir.extension() {
-                if ext.to_string_lossy().to_lowercase() == "exe" {
-                    let name = next_dir.file_name().unwrap_or(OsStr::new(""));
-
-                    if check_exe(name) {
-                        continue;
-                    }
-
-                    let path = next_dir.to_string_lossy().to_string();
-                    if sender.blocking_send(path).is_err() {
-                        return;
-                    }
-
-                    return;
-                }
-            }
-        }
+    if let Some(path) = entries_vec
+        .iter()
+        .map(|e| e.path())
+        .find(|p| is_game_program(p, false))
+    {
+        let _ = sender.blocking_send(path.to_string_lossy().into_owned());
+        return;
     }
 
     // 第二遍扫描：只找子文件夹并递归
     for entry in &entries_vec {
         let next_dir = entry.path();
 
-        if next_dir.is_dir() {
+        if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
             let last_folder = next_dir.iter().last().unwrap();
 
             if check_dir(last_folder) {
@@ -201,34 +187,56 @@ pub fn dfs_add_games(dir: &Path, sender: &Sender<String>) {
     }
 }
 
+fn is_game_program(path: &Path, steam: bool) -> bool {
+    if !path.is_file() || check_exe(path.file_name().unwrap_or_default()) {
+        return false;
+    }
+    // Steam can launch .exe files through Proton on Linux.
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return cfg!(windows) || steam;
+    }
+    #[cfg(windows)]
+    return false;
+    #[cfg(target_os = "linux")]
+    {
+        use std::{io::Read, os::unix::fs::PermissionsExt};
+        // Games on shared drives may have +x on every asset.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with(".so")
+            || name.contains(".so.")
+            || !path
+                .metadata()
+                .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        {
+            return false;
+        }
+        let mut magic = [0; 4];
+        fs::File::open(path)
+            .and_then(|mut f| f.read_exact(&mut magic))
+            .is_ok()
+            && (magic == *b"\x7fELF" || magic.starts_with(b"#!"))
+    }
+}
+
 pub fn find_game_executable(dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(dir).ok()?.flatten().collect::<Vec<_>>();
 
     // 优先使用游戏安装目录当前层级中的可执行文件。
-    for entry in &entries {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-
-        let is_executable = path
-            .extension()
-            .map(|extension| extension.to_string_lossy().eq_ignore_ascii_case("exe"))
-            .unwrap_or(false);
-        if !is_executable {
-            continue;
-        }
-
-        let file_name = path.file_name().unwrap_or(OsStr::new(""));
-        if !check_exe(file_name) {
-            return Some(path);
-        }
+    if let Some(path) = entries
+        .iter()
+        .map(|e| e.path())
+        .find(|p| is_game_program(p, true))
+    {
+        return Some(path);
     }
 
     // 当前层级没有候选项时，再依次递归子目录并返回首个结果。
     for entry in &entries {
         let path = entry.path();
-        if !path.is_dir() {
+        if !entry.file_type().is_ok_and(|ty| ty.is_dir()) {
             continue;
         }
 

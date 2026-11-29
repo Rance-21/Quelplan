@@ -4,7 +4,7 @@
 
 > **BETA**：Quelplan 仍处于测试阶段，功能、界面和本地数据格式可能继续调整。建议定期导出并备份数据。
 
-Quelplan 是一款面向 Windows 的本地游戏库管理与启动工具，用于整理游戏、补充游戏信息、记录游玩时间，并从一个界面启动本地或 Steam 游戏。
+Quelplan 是一款面向 Windows 和 Linux 的本地游戏库管理与启动工具，用于整理游戏、补充游戏信息、记录游玩时间，并从一个界面启动本地或 Steam 游戏。
 
 ## 界面预览
 
@@ -43,7 +43,7 @@ Quelplan 是一款面向 Windows 的本地游戏库管理与启动工具，用�
 - Node.js LTS
 - pnpm 10
 - Rust stable
-- [Tauri 2 的 Windows 开发环境](https://v2.tauri.app/start/prerequisites/)
+- [Tauri 2 的平台开发依赖](https://v2.tauri.app/start/prerequisites/)
 
 ### 运行与构建
 
@@ -52,6 +52,20 @@ pnpm install
 pnpm tauri dev
 pnpm tauri build
 ```
+
+### Linux RPM（Fedora）
+
+安装 Rust stable、Node.js LTS 和 pnpm 10 后，在仓库根目录执行以下命令。首次构建会用示例文件补齐 OAuth 配置。需要 Bangumi 登录或 IGDB 查询时，在构建前填写 `src-tauri/.env` 中对应的值。
+
+```sh
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel libX11-devel rpm-build
+test -f src-tauri/.env || cp src-tauri/.env.example src-tauri/.env
+pnpm install --frozen-lockfile
+pnpm tauri build --bundles rpm
+sudo dnf install ./src-tauri/target/release/bundle/rpm/*.rpm
+```
+
+本地游戏可选择有执行权限的 Linux 程序或脚本。Proton 游戏请用 Steam 导入。多程序关联启动的全局快捷键需要 X11 会话，Wayland 下可直接启动单个游戏。更新时用 DNF 安装新版 RPM。
 
 ## TODO
 

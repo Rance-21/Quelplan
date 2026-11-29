@@ -9,9 +9,13 @@ pub fn normalized_exe_path(path: &Path) -> Option<String> {
         .canonicalize()
         .or_else(|_| std::path::absolute(path))
         .ok()?;
-    Some(normalize_path_text(resolved.to_str()?))
+    #[cfg(windows)]
+    return Some(normalize_path_text(resolved.to_str()?));
+    #[cfg(not(windows))]
+    resolved.into_os_string().into_string().ok()
 }
 
+#[cfg(windows)]
 fn normalize_path_text(path: &str) -> String {
     let text = path.replace('\\', "/").to_lowercase();
     if let Some(unc) = text.strip_prefix("//?/unc/") {
@@ -33,11 +37,12 @@ pub fn refresh(system: &mut System, identity: Option<ProcessIdentity>) {
         .as_ref()
         .map(|p| ProcessesToUpdate::Some(p.as_slice()))
         .unwrap_or(ProcessesToUpdate::All);
-    system.refresh_processes_specifics(
-        selection,
-        true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-    );
+    let fields = ProcessRefreshKind::nothing()
+        .without_tasks()
+        .with_exe(UpdateKind::OnlyIfNotSet);
+    #[cfg(target_os = "linux")]
+    let fields = fields.with_environ(UpdateKind::OnlyIfNotSet);
+    system.refresh_processes_specifics(selection, true, fields);
 }
 
 fn select_process<'a>(
@@ -54,7 +59,23 @@ fn select_process<'a>(
         .min_by_key(|i| (i.started, i.pid.as_u32()))
 }
 
-pub fn find_process(system: &System, expected: &str) -> Option<ProcessIdentity> {
+pub fn find_process(system: &System, expected: &str, _steam_id: u32) -> Option<ProcessIdentity> {
+    // Proton runs a Wine executable. Steam tags its game processes with the app ID.
+    #[cfg(target_os = "linux")]
+    {
+        let tag = std::ffi::OsString::from(format!("SteamAppId={_steam_id}"));
+        if let Some(p) = system
+            .processes()
+            .values()
+            .filter(|p| p.start_time() > 0 && p.environ().contains(&tag))
+            .min_by_key(|p| (p.start_time(), p.pid().as_u32()))
+        {
+            return Some(ProcessIdentity {
+                pid: p.pid(),
+                started: p.start_time(),
+            });
+        }
+    }
     select_process(
         expected,
         system.processes().values().map(|p| {
@@ -80,6 +101,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
     fn normalizes_windows_path_forms() {
         let expected = normalized_exe_path(Path::new(r"C:\Games\中文\Game.exe"));
         for path in ["c:/games/中文/game.EXE", r"\\?\C:\Games\中文\GAME.exe"] {
@@ -142,10 +164,15 @@ mod tests {
         refresh(&mut system, None);
         let actual = std::env::current_exe().unwrap();
         let actual_path = normalized_exe_path(&actual).unwrap();
-        assert!(find_process(&system, &actual_path).is_some());
+        assert!(find_process(&system, &actual_path, u32::MAX).is_some());
         let wrong_directory = std::env::temp_dir()
             .join("not-the-running-game")
             .join(actual.file_name().unwrap());
-        assert!(find_process(&system, &normalized_exe_path(&wrong_directory).unwrap()).is_none());
+        assert!(find_process(
+            &system,
+            &normalized_exe_path(&wrong_directory).unwrap(),
+            u32::MAX
+        )
+        .is_none());
     }
 }

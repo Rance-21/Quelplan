@@ -32,7 +32,8 @@ pub fn clear_search_cache(cache: State<'_, SearchCache>) {
 
 #[tauri::command]
 pub fn add_app(path: String, state: State<'_, AppState>) -> Result<u32, String> {
-    let path = path.replace("\\", "/");
+    #[cfg(windows)]
+    let path = path.replace('\\', "/");
     let name = Path::new(&path)
         .file_stem()
         .and_then(|file_stem| file_stem.to_str())

@@ -44,7 +44,7 @@ impl AppState {
         std::fs::create_dir_all(&download_path)?;
 
         let default_cover = download_path.join("default.jpg");
-        let default_bytes = include_bytes!("..\\assets\\default.jpg");
+        let default_bytes = include_bytes!("../assets/default.jpg");
 
         fs::write(default_cover, default_bytes)?;
 

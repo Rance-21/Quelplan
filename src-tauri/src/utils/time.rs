@@ -81,6 +81,7 @@ pub fn parse_steam_date(date_str: &str) -> Option<u64> {
 
 pub async fn record_steam_time(
     app: &AppHandle,
+    steam_id: u32,
     exe_path: &str,
     session: Arc<SessionHandle>,
 ) -> Result<(), String> {
@@ -90,12 +91,12 @@ pub async fn record_steam_time(
     let tracking = task::spawn_blocking(move || -> Result<(), String> {
         let mut system = System::new();
         let wait_started = Instant::now();
-        let identity = loop {
+        let mut identity = loop {
             if !tracking_session.is_valid() {
                 return Ok(());
             }
             refresh(&mut system, None);
-            if let Some(identity) = find_process(&system, &expected) {
+            if let Some(identity) = find_process(&system, &expected, steam_id) {
                 break identity;
             }
             if wait_started.elapsed() >= Duration::from_secs(60) {
@@ -114,9 +115,17 @@ pub async fn record_steam_time(
                 return Ok(());
             }
             refresh(&mut system, Some(identity));
-            if !is_running(&system, identity) {
-                break;
+            if is_running(&system, identity) {
+                continue;
             }
+            if cfg!(target_os = "linux") {
+                refresh(&mut system, None);
+                if let Some(next) = find_process(&system, &expected, steam_id) {
+                    identity = next;
+                    continue;
+                }
+            }
+            break;
         }
         tracking_session.finish()
     })

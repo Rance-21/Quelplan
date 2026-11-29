@@ -15,8 +15,6 @@ use tauri::{Emitter, State, Window};
 use tokio::sync::mpsc;
 use tokio::task;
 use tokio::time::{interval, MissedTickBehavior};
-use winreg::enums::*;
-use winreg::RegKey;
 
 struct SteamAppInfo {
     appid: u32,
@@ -250,12 +248,28 @@ async fn get_steam_cover(state: &State<'_, AppState>, url: &str) -> Result<Strin
         .map_err(|_| "系统路径包含无法识别的非法 UTF-8 字符".to_string())?)
 }
 
-#[inline]
+#[cfg(windows)]
 fn get_steam_path() -> Option<PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let hklm = RegKey::predef(HKEY_CURRENT_USER);
     let steam_key = hklm.open_subkey("Software\\Valve\\Steam").ok()?;
     let steam_path: String = steam_key.get_value("SteamPath").ok()?;
     Some(PathBuf::from(steam_path))
+}
+
+#[cfg(target_os = "linux")]
+fn get_steam_path() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
+    [
+        data.join("Steam"),
+        home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ]
+    .into_iter()
+    .find(|root| root.join("steamapps/libraryfolders.vdf").is_file())
 }
 
 #[inline]

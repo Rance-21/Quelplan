@@ -6,6 +6,11 @@ use crate::utils::time::{get_current_timestamp, record_play_time, record_steam_t
 use device_query::{DeviceQuery, DeviceState, Keycode};
 use tauri::{AppHandle, Emitter, Manager};
 
+// On Linux each X11 connection belongs to the thread that polls it.
+thread_local! {
+    static KEYBOARD: Option<DeviceState> = DeviceState::checked_new();
+}
+
 #[tauri::command]
 pub async fn launch_game_chain(
     state: tauri::State<'_, AppState>,
@@ -43,6 +48,16 @@ pub async fn launch_game_chain(
         (settings.hide_on_launch, launch_key_code)
     };
 
+    let needs_hotkey = !links[1].path.is_empty();
+    if needs_hotkey {
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return Err("关联启动快捷键需要 X11 会话。Wayland 下可直接启动单个游戏。".into());
+        }
+        if KEYBOARD.with(|keyboard| keyboard.is_none()) {
+            return Err("无法监听关联启动快捷键".into());
+        }
+    }
     let last_played = get_current_timestamp();
     update_game_field(
         state,
@@ -62,7 +77,6 @@ pub async fn launch_game_chain(
     // 后台监听协程
     tokio::spawn(async move {
         let mut game_task: Option<tokio::task::JoinHandle<()>> = None;
-        let device_state = DeviceState::new();
         let mut current_index = 0;
         let mut key_was_pressed = false;
         let mut is_first: bool = true;
@@ -81,8 +95,12 @@ pub async fn launch_game_chain(
                 break;
             }
 
-            let keys = device_state.get_keys();
-            let is_pressed = keys.contains(&launch_key_code);
+            let is_pressed = needs_hotkey
+                && KEYBOARD.with(|keyboard| {
+                    keyboard
+                        .as_ref()
+                        .is_some_and(|device| device.get_keys().contains(&launch_key_code))
+                });
 
             if (is_pressed && !key_was_pressed) || is_first {
                 is_first = false;
@@ -131,6 +149,7 @@ pub async fn launch_game_chain(
                                     let _launch = process_launch;
                                     let result = record_steam_time(
                                         &app_handle_clone,
+                                        steam_id,
                                         &exe_path,
                                         process_session,
                                     )
